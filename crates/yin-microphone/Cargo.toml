@@ -1,0 +1,10 @@
+[package]
+name = "yin-microphone"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.100"
+cpal = "0.16.0"
+itertools = "0.14.0"
+pitch-detection = "0.3.0"
