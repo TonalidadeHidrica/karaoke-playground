@@ -1,18 +1,3 @@
-// Copyright 2022 the Vello Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
-//! Winit example.
-
-// The following lints are part of the Linebender standard set,
-// but resolving them has been deferred for now.
-// Feel free to send a PR that solves one or more of these.
-#![allow(
-    unreachable_pub,
-    clippy::allow_attributes_without_reason,
-    clippy::cast_possible_truncation,
-    clippy::shadow_unrelated
-)]
-
 use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
@@ -22,19 +7,10 @@ use minimal_pipeline_cache::{get_cache_directory, load_pipeline_cache, write_pip
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 use vello::low_level::DebugLayers;
-#[cfg(target_arch = "wasm32")]
-use web_time::Instant;
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
-use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::event::WindowEvent;
+use winit::keyboard::ModifiersState;
 
-#[cfg(all(feature = "wgpu-profiler", not(target_arch = "wasm32")))]
-use std::time::Duration;
-#[cfg(all(feature = "wgpu-profiler", target_arch = "wasm32"))]
-use web_time::Duration;
-
-use clap::Parser;
-use scenes::{ExampleScene, ImageCache, SceneParams, SceneSet, SimpleText};
 use vello::kurbo::{Affine, Point, Vec2};
 use vello::peniko::{Color, color::palette};
 use vello::util::{RenderContext, RenderSurface};
@@ -46,74 +22,13 @@ use winit::window::{Window, WindowAttributes};
 
 use vello::wgpu::{self, PipelineCache};
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-mod hot_reload;
-mod minimal_pipeline_cache;
-mod multi_touch;
-mod stats;
-
-#[derive(Parser, Debug)]
-#[command(about, long_about = None, bin_name="cargo run -p with_winit --")]
-struct Args {
-    /// Which scene (index) to start on
-    /// Switch between scenes with left and right arrow keys
-    #[arg(long)]
-    scene: Option<i32>,
-    #[command(flatten)]
-    args: scenes::Arguments,
-    #[arg(long)]
-    /// Whether to use CPU shaders
-    use_cpu: bool,
-    /// Used to disable vsync at startup. Can be toggled with the "V" key.
-    ///
-    /// This setting is useful for Android, where it might be harder to press this key
-    #[arg(long)]
-    startup_vsync_off: bool,
-    /// Used to enable gpu profiling at startup. Can be toggled with the "G" key
-    ///
-    /// It is off by default because it has adverse performance characteristics
-    #[arg(long)]
-    #[cfg(feature = "wgpu-profiler")]
-    startup_gpu_profiling_on: bool,
-    /// Whether to force initialising the shaders serially (rather than spawning threads)
-    /// This has no effect on wasm, and defaults to 1 on macOS for performance reasons
-    ///
-    /// Use `0` for an automatic choice
-    #[arg(long, default_value_t=default_threads())]
-    num_init_threads: usize,
-    /// Use the asynchronous pipeline (if available) for rendering
-    ///
-    /// The asynchronous pipeline is one approach for robust memory - see
-    /// <https://github.com/linebender/vello/issues/366>
-    ///
-    /// However, it also has potential latency issues, especially for
-    /// accessibility technology, as it (currently) blocks the main thread for
-    /// extended periods
-    #[arg(long)]
-    async_pipeline: bool,
-}
-
-fn default_threads() -> usize {
-    #[cfg(target_os = "macos")]
-    return 1;
-    #[cfg(not(target_os = "macos"))]
-    return 0;
-}
-
 struct RenderState {
     surface: RenderSurface<'static>,
     valid_surface: bool,
     window: Arc<Window>,
 }
 
-#[cfg(not(target_os = "android"))]
-// TODO: Make this set configurable through the command line
-// Alternatively, load anti-aliasing shaders on demand/asynchronously
 const AA_CONFIGS: [AaConfig; 3] = [AaConfig::Area, AaConfig::Msaa8, AaConfig::Msaa16];
-
-#[cfg(target_os = "android")]
-// Hard code to only one on Android whilst we are working on startup speed
-const AA_CONFIGS: [AaConfig; 1] = [AaConfig::Area];
 
 struct VelloApp {
     context: RenderContext,
@@ -128,13 +43,14 @@ struct VelloApp {
     #[cfg(not(target_arch = "wasm32"))]
     num_init_threads: usize,
 
-    scenes: Vec<ExampleScene>,
+    // scenes: Vec<ExampleScene>,
     scene: Scene,
     fragment: Scene,
-    simple_text: SimpleText,
-    images: ImageCache,
-    stats: stats::Stats,
-    stats_shown: bool,
+    // simple_text: SimpleText,
+    // images: ImageCache,
+    // stats: stats::Stats,
+    // stats_shown: bool,
+    // TODO: Stats may be a good starting point for drawing
 
     base_color: Option<Color>,
     async_pipeline: bool,
@@ -144,20 +60,12 @@ struct VelloApp {
     complexity_shown: bool,
     vsync_on: bool,
 
-    #[cfg(feature = "wgpu-profiler")]
-    gpu_profiling_on: bool,
-    #[cfg(feature = "wgpu-profiler")]
-    profile_stored: Option<Vec<wgpu_profiler::GpuTimerQueryResult>>,
-    #[cfg(feature = "wgpu-profiler")]
-    profile_taken: Instant,
-
     // We allow cycling through AA configs in either direction, so use a signed index
     aa_config_ix: i32,
 
     frame_start_time: Instant,
     start: Instant,
 
-    touch_state: multi_touch::TouchState,
     // navigation_fingers are fingers which are used in the navigation 'zone' at the bottom
     // of the screen. This ensures that one press on the screen doesn't have multiple actions
     navigation_fingers: HashSet<u64>,
@@ -178,9 +86,6 @@ struct VelloApp {
 }
 
 impl ApplicationHandler<UserEvent> for VelloApp {
-    #[cfg(target_arch = "wasm32")]
-    fn resumed(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop) {}
-
     #[cfg(not(target_arch = "wasm32"))]
     fn resumed(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
         let None = self.state else {
@@ -243,17 +148,6 @@ impl ApplicationHandler<UserEvent> for VelloApp {
                 })
                 .expect("Failed to create renderer");
                 log::info!("Creating renderer {id} took {:?}", start.elapsed());
-                #[cfg(feature = "wgpu-profiler")]
-                let mut renderer = renderer;
-                #[cfg(feature = "wgpu-profiler")]
-                renderer
-                    .profiler
-                    .change_settings(wgpu_profiler::GpuProfilerSettings {
-                        enable_timer_queries: self.gpu_profiling_on,
-                        enable_debug_groups: self.gpu_profiling_on,
-                        ..Default::default()
-                    })
-                    .expect("Not setting max_num_pending_frames");
                 if let Some((cache, file, tx)) = cache {
                     drop(tx.send((cache, file)));
                 }
@@ -275,164 +169,14 @@ impl ApplicationHandler<UserEvent> for VelloApp {
         if render_state.window.id() != window_id {
             return;
         }
-        let _span = if !matches!(event, WindowEvent::RedrawRequested) {
-            Some(tracing::trace_span!("Handling window event", ?event).entered())
-        } else {
-            None
-        };
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
             WindowEvent::KeyboardInput { event, .. } => {
-                if event.state == ElementState::Pressed {
-                    match event.logical_key.as_ref() {
-                        Key::Named(NamedKey::ArrowLeft) => {
-                            self.scene_ix = self.scene_ix.saturating_sub(1);
-                        }
-                        Key::Named(NamedKey::ArrowRight) => {
-                            self.scene_ix = self.scene_ix.saturating_add(1);
-                        }
-                        Key::Named(NamedKey::ArrowUp) => self.complexity += 1,
-                        Key::Named(NamedKey::ArrowDown) => {
-                            self.complexity = self.complexity.saturating_sub(1);
-                        }
-                        Key::Named(NamedKey::Space) => {
-                            self.transform = Affine::IDENTITY;
-                        }
-                        Key::Character(char) => {
-                            // TODO: Have a more principled way of handling modifiers on keypress
-                            // see e.g. https://xi.zulipchat.com/#narrow/channel/351333-glazier/topic/Keyboard.20shortcuts/with/403538769
-                            let char = char.to_lowercase();
-                            match char.as_str() {
-                                "q" | "e" => {
-                                    if let Some(prior_position) = self.prior_position {
-                                        let is_clockwise = char == "e";
-                                        let angle = if is_clockwise { -0.05 } else { 0.05 };
-                                        self.transform =
-                                            self.transform.then_rotate_about(angle, prior_position);
-                                    }
-                                }
-                                "s" => {
-                                    self.stats_shown = !self.stats_shown;
-                                }
-                                "d" => {
-                                    self.complexity_shown = !self.complexity_shown;
-                                }
-                                "c" => {
-                                    self.stats.clear_min_and_max();
-                                }
-                                "m" => {
-                                    self.aa_config_ix = if self.modifiers.shift_key() {
-                                        self.aa_config_ix.saturating_sub(1)
-                                    } else {
-                                        self.aa_config_ix.saturating_add(1)
-                                    };
-                                }
-                                #[cfg(feature = "wgpu-profiler")]
-                                "p" => {
-                                    if let Some(renderer) =
-                                        &self.renderers[render_state.surface.dev_id]
-                                    {
-                                        store_profiling(renderer, &self.profile_stored);
-                                    }
-                                }
-                                #[cfg(feature = "wgpu-profiler")]
-                                "g" => {
-                                    self.gpu_profiling_on = !self.gpu_profiling_on;
-                                    if let Some(renderer) =
-                                        &mut self.renderers[render_state.surface.dev_id]
-                                    {
-                                        renderer
-                                            .profiler
-                                            .change_settings(wgpu_profiler::GpuProfilerSettings {
-                                                enable_timer_queries: self.gpu_profiling_on,
-                                                enable_debug_groups: self.gpu_profiling_on,
-                                                ..Default::default()
-                                            })
-                                            .expect("Not setting max_num_pending_frames");
-                                    }
-                                }
-                                "v" => {
-                                    self.vsync_on = !self.vsync_on;
-                                    self.context.set_present_mode(
-                                        &mut render_state.surface,
-                                        if self.vsync_on {
-                                            wgpu::PresentMode::AutoVsync
-                                        } else {
-                                            wgpu::PresentMode::AutoNoVsync
-                                        },
-                                    );
-                                }
-                                debug_layer @ ("1" | "2" | "3" | "4") => {
-                                    match debug_layer {
-                                        "1" => {
-                                            self.debug.toggle(DebugLayers::BOUNDING_BOXES);
-                                        }
-                                        "2" => {
-                                            self.debug.toggle(DebugLayers::LINESOUP_SEGMENTS);
-                                        }
-                                        "3" => {
-                                            self.debug.toggle(DebugLayers::LINESOUP_POINTS);
-                                        }
-                                        "4" => {
-                                            self.debug.toggle(DebugLayers::VALIDATION);
-                                        }
-                                        _ => unreachable!(),
-                                    }
-                                    if !self.debug.is_empty() && !self.async_pipeline {
-                                        log::warn!(
-                                            "Debug Layers won't work without using `--async-pipeline`. Requested {:?}",
-                                            self.debug
-                                        );
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                        Key::Named(NamedKey::Escape) => event_loop.exit(),
-                        _ => {}
-                    }
-                }
+                //
             }
             WindowEvent::Touch(touch) => {
-                match touch.phase {
-                    TouchPhase::Started => {
-                        // We reserve the bottom third of the screen for navigation
-                        // This also prevents strange effects whilst using the navigation gestures on Android
-                        // TODO: How do we know what the client area is? Winit seems to just give us the
-                        // full screen
-                        // TODO: Render a display of the navigation regions. We don't do
-                        // this currently because we haven't researched how to determine when we're
-                        // in a touch context (i.e. Windows/Linux/MacOS with a touch screen could
-                        // also be using mouse/keyboard controls)
-                        // Note that winit's rendering is y-down
-                        if let Some(RenderState {
-                            surface,
-                            valid_surface,
-                            ..
-                        }) = &self.state
-                            && *valid_surface
-                            && touch.location.y > surface.config.height as f64 * 2. / 3.
-                        {
-                            self.navigation_fingers.insert(touch.id);
-                            // The left third of the navigation zone navigates backwards
-                            if touch.location.x < surface.config.width as f64 / 3. {
-                                self.scene_ix = self.scene_ix.saturating_sub(1);
-                            } else if touch.location.x > 2. * surface.config.width as f64 / 3. {
-                                self.scene_ix = self.scene_ix.saturating_add(1);
-                            }
-                        }
-                    }
-                    TouchPhase::Ended | TouchPhase::Cancelled => {
-                        // We intentionally ignore the result here
-                        self.navigation_fingers.remove(&touch.id);
-                    }
-                    TouchPhase::Moved => (),
-                }
-                // See documentation on navigation_fingers
-                if !self.navigation_fingers.contains(&touch.id) {
-                    self.touch_state.add_event(&touch);
-                }
+                //
             }
             WindowEvent::Resized(size) => {
                 if let Some(RenderState {
@@ -452,48 +196,18 @@ impl ApplicationHandler<UserEvent> for VelloApp {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                if button == MouseButton::Left {
-                    self.mouse_down = state == ElementState::Pressed;
-                }
+                //
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                const BASE: f64 = 1.05;
-                const PIXELS_PER_LINE: f64 = 20.0;
-
-                if let Some(prior_position) = self.prior_position {
-                    let exponent = if let MouseScrollDelta::PixelDelta(delta) = delta {
-                        delta.y / PIXELS_PER_LINE
-                    } else if let MouseScrollDelta::LineDelta(_, y) = delta {
-                        y as f64
-                    } else {
-                        0.0
-                    };
-                    self.transform = self
-                        .transform
-                        .then_scale_about(BASE.powf(exponent), prior_position);
-                } else {
-                    log::warn!("Scrolling without mouse in window; this shouldn't be possible");
-                }
+                //
             }
             WindowEvent::CursorLeft { .. } => {
-                self.prior_position = None;
+                //
             }
             WindowEvent::CursorMoved { position, .. } => {
-                let position = Point {
-                    x: position.x,
-                    y: position.y,
-                };
-                if self.mouse_down
-                    && let Some(prior) = self.prior_position
-                {
-                    self.transform = self.transform.then_translate(position - prior);
-                }
-                self.prior_position = Some(position);
+                //
             }
             WindowEvent::RedrawRequested => {
-                let _rendering_span = tracing::trace_span!("Actioning Requested Redraw").entered();
-                let encoding_span = tracing::trace_span!("Encoding scene").entered();
-
                 render_state.window.request_redraw();
 
                 let Some(RenderState {
@@ -510,7 +224,6 @@ impl ApplicationHandler<UserEvent> for VelloApp {
                 let width = surface.config.width;
                 let height = surface.config.height;
                 let device_handle = &self.context.devices[surface.dev_id];
-                let snapshot = self.stats.snapshot();
 
                 // Allow looping forever
                 self.scene_ix = self.scene_ix.rem_euclid(self.scenes.len() as i32);
@@ -559,42 +272,6 @@ impl ApplicationHandler<UserEvent> for VelloApp {
                     transform *= Affine::scale(scale_factor);
                 }
                 self.scene.append(&self.fragment, Some(transform));
-                if self.stats_shown {
-                    snapshot.draw_layer(
-                        &mut self.scene,
-                        scene_params.text,
-                        width as f64,
-                        height as f64,
-                        self.stats.samples(),
-                        self.complexity_shown
-                            .then_some(self.scene_complexity)
-                            .flatten(),
-                        self.vsync_on,
-                        antialiasing_method,
-                    );
-                    #[cfg(feature = "wgpu-profiler")]
-                    if let Some(profiling_result) = self.renderers[surface.dev_id]
-                        .as_mut()
-                        .and_then(|renderer| renderer.profile_result.take())
-                        && (self.profile_stored.is_none()
-                            || self.profile_taken.elapsed() > Duration::from_secs(1))
-                    {
-                        self.profile_stored = Some(profiling_result);
-                        self.profile_taken = Instant::now();
-                    }
-                    #[cfg(feature = "wgpu-profiler")]
-                    if let Some(profiling_result) = self.profile_stored.as_ref() {
-                        stats::draw_gpu_profiling(
-                            &mut self.scene,
-                            scene_params.text,
-                            width as f64,
-                            height as f64,
-                            profiling_result,
-                        );
-                    }
-                }
-                drop(encoding_span);
-                let render_span = tracing::trace_span!("Dispatching render").entered();
                 // Note: we don't run the async/"robust" pipeline on web, as
                 // it requires more async wiring for the readback. See
                 // [#vello > async on wasm](https://xi.zulipchat.com/#narrow/channel/197075-vello/topic/async.20on.20wasm/with/396685264)
@@ -631,9 +308,7 @@ impl ApplicationHandler<UserEvent> for VelloApp {
                         )
                         .expect("failed to render to texture");
                 }
-                drop(render_span);
 
-                let texture_span = tracing::trace_span!("Blitting to surface").entered();
                 let surface_texture = surface
                     .surface
                     .get_current_texture()
@@ -656,10 +331,8 @@ impl ApplicationHandler<UserEvent> for VelloApp {
                 );
                 device_handle.queue.submit([encoder.finish()]);
                 surface_texture.present();
-                drop(texture_span);
 
                 {
-                    let _poll_span = tracing::trace_span!("Polling wgpu device").entered();
                     device_handle.device.poll(wgpu::PollType::Poll).unwrap();
                 }
                 let new_time = Instant::now();
@@ -837,13 +510,6 @@ fn run(
         complexity_shown: false,
         vsync_on: !args.startup_vsync_off,
 
-        #[cfg(feature = "wgpu-profiler")]
-        gpu_profiling_on: args.startup_gpu_profiling_on,
-        #[cfg(feature = "wgpu-profiler")]
-        profile_stored: None,
-        #[cfg(feature = "wgpu-profiler")]
-        profile_taken: Instant::now(),
-
         aa_config_ix: 0,
 
         frame_start_time: Instant::now(),
@@ -866,28 +532,6 @@ fn run(
     event_loop.run_app(&mut app).expect("run to completion");
 }
 
-#[cfg(feature = "wgpu-profiler")]
-/// A function extracted to fix rustfmt
-fn store_profiling(
-    renderer: &Renderer,
-    profile_stored: &Option<Vec<wgpu_profiler::GpuTimerQueryResult>>,
-) {
-    if let Some(profile_result) = &renderer.profile_result.as_ref().or(profile_stored.as_ref()) {
-        // There can be empty results if the required features aren't supported
-        if !profile_result.is_empty() {
-            let path = std::path::Path::new("trace.json");
-            match wgpu_profiler::chrometrace::write_chrometrace(path, profile_result) {
-                Ok(()) => {
-                    println!("Wrote trace to path {path:?}");
-                }
-                Err(e) => {
-                    log::warn!("Failed to write trace {e}");
-                }
-            }
-        }
-    }
-}
-
 fn window_attributes() -> WindowAttributes {
     Window::default_attributes()
         .with_inner_size(LogicalSize::new(1044, 800))
@@ -901,27 +545,6 @@ enum UserEvent {
     HotReload,
 }
 
-#[cfg(target_arch = "wasm32")]
-fn display_error_message() -> Option<()> {
-    let window = web_sys::window()?;
-    let document = window.document()?;
-    let elements = document.get_elements_by_tag_name("body");
-    let body = elements.item(0)?;
-    body.set_inner_html(
-        r#"<style>
-        p {
-            margin: 2em 10em;
-            font-family: sans-serif;
-        }
-        </style>
-        <p><a href="https://caniuse.com/webgpu">WebGPU</a>
-        is not enabled. Make sure your browser is updated to
-        <a href="https://chromiumdash.appspot.com/schedule">Chrome M113</a> or
-        another browser compatible with WebGPU.</p>"#,
-    );
-    Some(())
-}
-
 /// Entry point.
 #[cfg(not(target_os = "android"))]
 pub fn main() -> anyhow::Result<()> {
@@ -932,145 +555,97 @@ pub fn main() -> anyhow::Result<()> {
         .format_timestamp(Some(env_logger::TimestampPrecision::Millis))
         .filter_level(log::LevelFilter::Warn)
         .init();
-    let args = parse_arguments();
     let scenes = args.args.select_scene_set()?;
     if let Some(scenes) = scenes {
         let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
         let render_cx = RenderContext::new();
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let proxy = event_loop.create_proxy();
-            let _keep = hot_reload::hot_reload(move || {
-                proxy.send_event(UserEvent::HotReload).ok().map(drop)
-            });
-
-            run(event_loop, args, scenes, render_cx);
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut render_cx = render_cx;
-            std::panic::set_hook(Box::new(console_error_panic_hook::hook));
-            console_log::init().expect("could not initialize logger");
-            use winit::platform::web::WindowExtWebSys;
-            #[allow(deprecated)]
-            let window = Arc::new(event_loop.create_window(window_attributes()).unwrap());
-            // On wasm, append the canvas to the document body
-            let canvas = window.canvas().unwrap();
-            web_sys::window()
-                .and_then(|win| win.document())
-                .and_then(|doc| doc.body())
-                .and_then(|body| body.append_child(canvas.as_ref()).ok())
-                .expect("couldn't append canvas to document body");
-            // Best effort to start with the canvas focused, taking input
-            drop(web_sys::HtmlElement::from(canvas).focus());
-            wasm_bindgen_futures::spawn_local(async move {
-                let (width, height, scale_factor) = web_sys::window()
-                    .map(|w| {
-                        (
-                            w.inner_width().unwrap().as_f64().unwrap(),
-                            w.inner_height().unwrap().as_f64().unwrap(),
-                            w.device_pixel_ratio(),
-                        )
-                    })
-                    .unwrap();
-                let size =
-                    winit::dpi::PhysicalSize::from_logical::<_, f64>((width, height), scale_factor);
-                _ = window.request_inner_size(size);
-                let surface = render_cx
-                    .create_surface(
-                        window.clone(),
-                        size.width,
-                        size.height,
-                        wgpu::PresentMode::AutoVsync,
-                    )
-                    .await;
-                if let Ok(surface) = surface {
-                    let render_state = RenderState {
-                        window,
-                        surface,
-                        valid_surface: true,
-                    };
-                    // No error handling here; if the event loop has finished, we don't need to send them the surface
-                    run(event_loop, args, scenes, render_cx, render_state);
-                } else {
-                    _ = display_error_message();
-                }
-            });
-        }
+        run(event_loop, args, scenes, render_cx);
     }
     Ok(())
 }
 
-fn parse_arguments() -> Args {
-    // We allow baking in arguments at compile time. This is especially useful for
-    // Android and WASM.
-    // This is used on desktop platforms to allow debugging the same settings
-    if let Some(args) = option_env!("VELLO_STATIC_ARGS") {
-        // We split by whitespace here to allow passing multiple arguments
-        // In theory, we could do more advanced parsing/splitting (e.g. using quotes),
-        // but that would require a lot more effort
+mod minimal_pipeline_cache {
+    // Copyright 2025 the Vello Authors
+    // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-        // We `chain` in a fake binary name, because clap ignores the first argument otherwise
-        // Ideally, we'd use the `no_binary_name` argument, but setting that at runtime would
-        // require globals or some worse hacks
-        Args::parse_from(std::iter::once("with_winit").chain(args.split_ascii_whitespace()))
-    } else {
-        Args::parse()
-    }
-}
+    //! Code related to managing wgpu pipeline caches, especially on Android
 
-#[cfg(target_os = "android")]
-use winit::platform::android::activity::AndroidApp;
-
-#[cfg(target_os = "android")]
-#[unsafe(no_mangle)]
-fn android_main(app: AndroidApp) {
-    use winit::platform::android::EventLoopBuilderExtAndroid;
-    let config = android_logger::Config::default();
-    // We allow configuring the Android logging with an environment variable at build time
-    let config = if let Some(logging_config) = option_env!("VELLO_STATIC_LOG") {
-        let mut filter = android_logger::FilterBuilder::new();
-        filter.filter_level(log::LevelFilter::Warn);
-        filter.parse(logging_config);
-        let filter = filter.build();
-        // This shouldn't be needed in theory, but without this the max
-        // level is set to 0 (i.e. Off)
-        let config = config.with_max_level(filter.filter());
-        config.with_filter(filter)
-    } else {
-        config.with_max_level(log::LevelFilter::Warn)
+    use std::{
+        io::ErrorKind,
+        path::{Path, PathBuf},
     };
-    android_logger::init_once(config);
 
-    // Send tracing events to Android Trace
-    use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
+    use vello::wgpu::{self, AdapterInfo, Device, Features, PipelineCache};
+    use winit::event_loop::EventLoop;
 
-    tracing_subscriber::registry()
-        .with(tracing_android_trace::AndroidTraceLayer::new())
-        .try_init()
-        .unwrap();
-    log::info!(
-        "Max level: {}",
-        tracing::level_filters::LevelFilter::current()
-    );
+    pub(crate) fn get_cache_directory<T>(
+        _event_loop: &EventLoop<T>,
+    ) -> anyhow::Result<Option<PathBuf>> {
+        #[expect(
+            clippy::allow_attributes,
+            reason = "Doesn't apply if a platform has a cache dir"
+        )]
+        #[allow(
+            unreachable_code,
+            reason = "Fallback path if none of the short-circuits apply"
+        )]
+        return Ok(None);
+    }
 
-    let event_loop = EventLoop::with_user_event()
-        .with_android_app(app)
-        .build()
-        .expect("Required to continue");
-    let args = parse_arguments();
-    let scenes = args.args.select_scene_set().unwrap().unwrap();
-    let render_cx = RenderContext::new();
+    /// Load a pipeline cache for the given device, or create one if not present.
+    ///
+    /// # Safety
+    ///
+    /// The directory should only have been written into by [`write_pipeline_cache`].
+    ///
+    /// We recognise that this is an impossible standard, but that's because Vulkan
+    /// makes UB unavoidable around invalid pipeline caches, so just do your best.
+    pub(crate) unsafe fn load_pipeline_cache(
+        device: &Device,
+        adapter_info: &AdapterInfo,
+        directory: &Path,
+    ) -> anyhow::Result<Option<(PipelineCache, PathBuf)>> {
+        if !device.features().contains(Features::PIPELINE_CACHE) {
+            return Ok(None);
+        }
+        let cache_key = wgpu::util::pipeline_cache_key(adapter_info).ok_or_else(|| {
+        anyhow::anyhow!(
+            "Adapter info indicates that pipeline cache is not supported, but device has feature."
+        )
+    })?;
+        let cache_file = directory.join(cache_key);
+        let data = match std::fs::read(&cache_file) {
+            Ok(data) => {
+                log::info!("Successfully loaded pipeline cache");
+                Some(data)
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
+        let cache = unsafe {
+            // Safety: Met by the fact that `write_pipeline_cache` wrote only the data from
+            // PipelineCache::get_data.
+            device.create_pipeline_cache(&wgpu::PipelineCacheDescriptor {
+                label: Some("with_winit.pipeline_cache"),
+                data: data.as_deref(),
+                fallback: true,
+            })
+        };
+        Ok(Some((cache, cache_file)))
+    }
 
-    run(event_loop, args, scenes, render_cx);
-}
-
-#[cfg(all(feature = "_ci_dep_features_to_test", test))]
-#[test]
-// This just tests that the "kurbo" dependency we enable schemars for
-// aligns to the same version that vello's peniko dependency resolves to.
-fn test_kurbo_schemars_with_peniko() {
-    use std::marker::PhantomData;
-    #[expect(unused_qualifications)]
-    let _: PhantomData<kurbo::Rect> = PhantomData::<vello::peniko::kurbo::Rect>;
+    pub(crate) fn write_pipeline_cache(path: &Path, cache: &PipelineCache) -> anyhow::Result<()> {
+        let Some(data) = cache.get_data() else {
+            return Ok(());
+        };
+        let new_path = path.with_extension(".new");
+        let () = std::fs::write(&new_path, data)?;
+        if let Err(e) = std::fs::rename(&new_path, path) {
+            let () = std::fs::remove_file(&new_path)?;
+            // Return the failure from renaming
+            Err(e.into())
+        } else {
+            Ok(())
+        }
+    }
 }
