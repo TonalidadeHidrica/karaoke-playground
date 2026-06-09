@@ -6,7 +6,7 @@ use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use itertools::Itertools;
-use pitch_detection::detector::{PitchDetector, mcleod::McLeodDetector, yin::YINDetector};
+use pitch_detection::detector::{PitchDetector, yin::YINDetector};
 
 fn main() -> anyhow::Result<()> {
     let size = 4096;
